@@ -4,11 +4,14 @@
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover" />
     <meta name="theme-color" content="#07090d" />
-    <link
-      rel="icon"
-      type="image/svg+xml"
-      href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Cdefs%3E%3ClinearGradient id='g' x1='0' y1='0' x2='1' y2='1'%3E%3Cstop offset='0' stop-color='%2338bdf8'/%3E%3Cstop offset='1' stop-color='%23f97316'/%3E%3C/linearGradient%3E%3C/defs%3E%3Crect width='64' height='64' rx='14' fill='%2307090d'/%3E%3Ccircle cx='32' cy='32' r='18' fill='url(%23g)'/%3E%3C/svg%3E"
-    />
+    <link rel="manifest" href="./manifest.json" />
+    <meta name="apple-mobile-web-app-capable" content="yes" />
+    <meta name="mobile-web-app-capable" content="yes" />
+    <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+    <meta name="apple-mobile-web-app-title" content="Thermal Chess" />
+    <link rel="apple-touch-icon" sizes="180x180" href="./icons/apple-touch-icon-180.png" />
+    <link rel="icon" type="image/png" sizes="192x192" href="./icons/icon-192.png" />
+    <link rel="icon" type="image/png" sizes="512x512" href="./icons/icon-512.png" />
     <title>Thermal Chess — 3D Control Field &amp; Dual-Brain AI</title>
     <meta
       name="description"
@@ -40,9 +43,15 @@
           <button id="mode-multi" class="mode-btn" data-mode="multi">2P Link</button>
         </nav>
 
-        <div id="turn-pill" class="turn-pill glass-pill" role="status" aria-live="polite">
-          <span id="turn-swatch" class="turn-swatch white"></span>
-          <span id="turn-text">White to Move</span>
+        <div class="status-cluster">
+          <div id="turn-pill" class="turn-pill glass-pill" role="status" aria-live="polite">
+            <span id="turn-swatch" class="turn-swatch white"></span>
+            <span id="turn-text">White to Move</span>
+          </div>
+          <button id="btn-hint" class="hint-pill glass-pill hidden" type="button" title="Show Best Move Hint" aria-label="Show Hint">
+            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M15 14c.2-1 .7-1.7 1.5-2.5 1-.9 1.5-2.2 1.5-3.5A6 6 0 0 0 6 8c0 1 .2 2.2 1.5 3.5.7.7 1.3 1.5 1.5 2.5"/><path d="M9 18h6"/><path d="M10 22h4"/></svg>
+            <span>Hint</span>
+          </button>
         </div>
 
         <div class="action-cluster glass-pill">
@@ -68,13 +77,28 @@
         </div>
       </header>
 
-      <!-- Left Live Centipawn Evaluation Bar -->
+      <!-- Live Centipawn Evaluation Bar (Vertical on desktop, slim horizontal on mobile) -->
       <aside id="eval-bar-wrap" class="eval-bar-wrap glass-panel" aria-label="Engine Evaluation">
         <div class="eval-bar-track">
-          <div id="eval-bar-white" class="eval-bar-white" style="height: 50%"></div>
+          <div id="eval-bar-white" class="eval-bar-white" style="--eval-pct: 50%"></div>
         </div>
         <span id="eval-score" class="eval-score">0.0</span>
       </aside>
+
+      <!-- Optional Captured Pieces & Material Lead Row (OFF by default) -->
+      <div id="captured-bar" class="captured-bar glass-pill hidden" aria-label="Captured Pieces and Material Lead">
+        <div class="captured-side">
+          <span class="captured-dot white" aria-hidden="true"></span>
+          <span id="captured-by-white" class="captured-glyphs">—</span>
+          <span id="lead-white" class="material-lead hidden"></span>
+        </div>
+        <span class="captured-sep" aria-hidden="true">·</span>
+        <div class="captured-side">
+          <span class="captured-dot black" aria-hidden="true"></span>
+          <span id="captured-by-black" class="captured-glyphs">—</span>
+          <span id="lead-black" class="material-lead hidden"></span>
+        </div>
+      </div>
 
       <!-- Compact Move History Rail -->
       <aside id="history-panel" class="history-panel glass-panel" aria-label="Move History">
@@ -92,6 +116,11 @@
         <span id="arena-matchup" class="arena-matchup">White: Engine D3 vs Black: Engine D3</span>
         <button id="btn-arena-toggle" class="pill-btn accent">Start Match</button>
         <button id="btn-arena-step" class="pill-btn">Step</button>
+        <div id="arena-speed" class="arena-speed" role="group" aria-label="Arena Speed">
+          <button class="speed-btn" data-speed="slow" type="button">Slow</button>
+          <button class="speed-btn active" data-speed="med" type="button">Med</button>
+          <button class="speed-btn" data-speed="fast" type="button">Fast</button>
+        </div>
       </div>
 
       <!-- Bottom-Left Live Commentary & Telemetry Feed -->
@@ -243,6 +272,54 @@
               <span><i class="swatch-dot cryo"></i>White Pressure</span>
               <span><i class="swatch-dot clash"></i>Contested</span>
               <span><i class="swatch-dot ember"></i>Black Pressure</span>
+            </div>
+          </section>
+
+          <!-- Display & Beginner Tools -->
+          <section class="drawer-section">
+            <h3 class="section-title">Display &amp; Beginner Tools</h3>
+
+            <label class="toggle-row" for="toggle-eval-bar">
+              <span class="toggle-copy">
+                <span class="toggle-title">Show Eval Bar</span>
+                <span class="toggle-desc">Live engine advantage meter</span>
+              </span>
+              <input id="toggle-eval-bar" type="checkbox" class="toggle-switch" checked />
+            </label>
+
+            <div class="toggle-divider">Beginner Tools</div>
+
+            <label class="toggle-row" for="toggle-hint-btn">
+              <span class="toggle-copy">
+                <span class="toggle-title">Hint Button</span>
+                <span class="toggle-desc">Highlight best move with brief explanation</span>
+              </span>
+              <input id="toggle-hint-btn" type="checkbox" class="toggle-switch" />
+            </label>
+
+            <label class="toggle-row" for="toggle-legal-highlights">
+              <span class="toggle-copy">
+                <span class="toggle-title">Legal Move Highlights</span>
+                <span class="toggle-desc">Subtle move dots &amp; red capture rings</span>
+              </span>
+              <input id="toggle-legal-highlights" type="checkbox" class="toggle-switch" />
+            </label>
+
+            <label class="toggle-row" for="toggle-captured-pieces">
+              <span class="toggle-copy">
+                <span class="toggle-title">Captured Pieces</span>
+                <span class="toggle-desc">Compact captured row &amp; material lead (+N)</span>
+              </span>
+              <input id="toggle-captured-pieces" type="checkbox" class="toggle-switch" />
+            </label>
+          </section>
+
+          <!-- PWA / Home Screen Install -->
+          <section class="drawer-section">
+            <h3 class="section-title">App &amp; Home Screen</h3>
+            <button id="btn-install-app" class="full-btn accent" type="button">Add to Home Screen</button>
+            <div id="install-tooltip" class="install-tooltip hidden" role="note">
+              <p id="install-tooltip-text">Tap <strong>Share</strong> → <strong>Add to Home Screen</strong> in Safari.</p>
             </div>
           </section>
         </div>

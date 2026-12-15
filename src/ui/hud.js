@@ -19,6 +19,7 @@ export class HudController {
       turnPill: document.getElementById('turn-pill'),
       turnSwatch: document.getElementById('turn-swatch'),
       turnText: document.getElementById('turn-text'),
+      btnHint: document.getElementById('btn-hint'),
 
       btnChallenge: document.getElementById('btn-challenge'),
       btnFlip: document.getElementById('btn-flip'),
@@ -34,6 +35,12 @@ export class HudController {
       evalBarWhite: document.getElementById('eval-bar-white'),
       evalScore: document.getElementById('eval-score'),
 
+      capturedBar: document.getElementById('captured-bar'),
+      capturedByWhite: document.getElementById('captured-by-white'),
+      capturedByBlack: document.getElementById('captured-by-black'),
+      leadWhite: document.getElementById('lead-white'),
+      leadBlack: document.getElementById('lead-black'),
+
       historyPanel: document.getElementById('history-panel'),
       moveList: document.getElementById('move-list'),
       moveCount: document.getElementById('move-count'),
@@ -46,6 +53,7 @@ export class HudController {
       arenaMatchup: document.getElementById('arena-matchup'),
       btnArenaToggle: document.getElementById('btn-arena-toggle'),
       btnArenaStep: document.getElementById('btn-arena-step'),
+      arenaSpeedBtns: document.querySelectorAll('#arena-speed .speed-btn'),
 
       drawer: document.getElementById('settings-drawer'),
       depthBtns: document.querySelectorAll('#depth-selector .seg-btn'),
@@ -75,6 +83,15 @@ export class HudController {
 
       thermalIntensity: document.getElementById('thermal-intensity'),
       thermalIntensityVal: document.getElementById('thermal-intensity-val'),
+
+      toggleEvalBar: document.getElementById('toggle-eval-bar'),
+      toggleHintBtn: document.getElementById('toggle-hint-btn'),
+      toggleLegalHighlights: document.getElementById('toggle-legal-highlights'),
+      toggleCapturedPieces: document.getElementById('toggle-captured-pieces'),
+
+      btnInstallApp: document.getElementById('btn-install-app'),
+      installTooltip: document.getElementById('install-tooltip'),
+      installTooltipText: document.getElementById('install-tooltip-text'),
 
       promoModal: document.getElementById('promo-modal'),
       promoBtns: document.querySelectorAll('.promo-btn'),
@@ -184,6 +201,33 @@ export class HudController {
     });
     this.el.btnArenaToggle.addEventListener('click', () => this.cb.onArenaToggle());
     this.el.btnArenaStep.addEventListener('click', () => this.cb.onArenaStep());
+    this.el.arenaSpeedBtns.forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const speed = btn.dataset.speed;
+        this.setArenaSpeedUI(speed);
+        this.cb.onArenaSpeedChange?.(speed);
+      });
+    });
+
+    // Hint button
+    this.el.btnHint.addEventListener('click', () => this.cb.onRequestHint?.());
+
+    // Display & Beginner Tools toggles
+    this.el.toggleEvalBar.addEventListener('change', () => {
+      this.cb.onSettingsChange?.({ showEvalBar: this.el.toggleEvalBar.checked });
+    });
+    this.el.toggleHintBtn.addEventListener('change', () => {
+      this.cb.onSettingsChange?.({ showHintBtn: this.el.toggleHintBtn.checked });
+    });
+    this.el.toggleLegalHighlights.addEventListener('change', () => {
+      this.cb.onSettingsChange?.({ showLegalHighlights: this.el.toggleLegalHighlights.checked });
+    });
+    this.el.toggleCapturedPieces.addEventListener('change', () => {
+      this.cb.onSettingsChange?.({ showCapturedPieces: this.el.toggleCapturedPieces.checked });
+    });
+
+    // PWA Add to Home Screen
+    this.el.btnInstallApp.addEventListener('click', () => this.cb.onInstallApp?.());
 
     // Multiplayer buttons
     this.el.btnHostRoom.addEventListener('click', () => this.cb.onChallengeFriend());
@@ -232,6 +276,58 @@ export class HudController {
     });
   }
 
+  setArenaSpeedUI(speed) {
+    this.el.arenaSpeedBtns.forEach((btn) => {
+      btn.classList.toggle('active', btn.dataset.speed === speed);
+    });
+  }
+
+  syncSettingsUI(settings) {
+    this.el.toggleEvalBar.checked = Boolean(settings.showEvalBar);
+    this.el.toggleHintBtn.checked = Boolean(settings.showHintBtn);
+    this.el.toggleLegalHighlights.checked = Boolean(settings.showLegalHighlights);
+    this.el.toggleCapturedPieces.checked = Boolean(settings.showCapturedPieces);
+
+    this.el.evalBarWrap.classList.toggle('hidden', !settings.showEvalBar);
+    this.el.btnHint.classList.toggle('hidden', !settings.showHintBtn);
+    this.el.capturedBar.classList.toggle('hidden', !settings.showCapturedPieces);
+  }
+
+  setHintBusy(busy) {
+    this.el.btnHint.disabled = busy;
+    const span = this.el.btnHint.querySelector('span');
+    if (span) span.textContent = busy ? 'Thinking...' : 'Hint';
+  }
+
+  renderCaptured({ capturedByWhite, capturedByBlack, leadWhite, leadBlack }) {
+    this.el.capturedByWhite.textContent = capturedByWhite || '—';
+    this.el.capturedByBlack.textContent = capturedByBlack || '—';
+
+    if (leadWhite > 0) {
+      this.el.leadWhite.textContent = `+${leadWhite}`;
+      this.el.leadWhite.classList.remove('hidden', 'ember');
+    } else {
+      this.el.leadWhite.classList.add('hidden');
+    }
+
+    if (leadBlack > 0) {
+      this.el.leadBlack.textContent = `+${leadBlack}`;
+      this.el.leadBlack.classList.remove('hidden');
+      this.el.leadBlack.classList.add('ember');
+    } else {
+      this.el.leadBlack.classList.add('hidden');
+    }
+  }
+
+  showInstallTooltip(htmlMessage) {
+    if (!htmlMessage) {
+      this.el.installTooltip.classList.add('hidden');
+      return;
+    }
+    this.el.installTooltipText.innerHTML = htmlMessage;
+    this.el.installTooltip.classList.remove('hidden');
+  }
+
   setMutedUI(muted) {
     this.el.iconSoundOn.classList.toggle('hidden', muted);
     this.el.iconSoundOff.classList.toggle('hidden', !muted);
@@ -270,7 +366,7 @@ export class HudController {
   }
 
   /**
-   * Update vertical centipawn evaluation bar.
+   * Update centipawn evaluation bar (vertical on desktop, horizontal on mobile via CSS var).
    * @param {number} evalCp Score in centipawns from White's perspective
    */
   setEvaluation(evalCp) {
@@ -289,7 +385,7 @@ export class HudController {
       whitePct = Math.max(4, Math.min(96, winProb * 100));
     }
 
-    this.el.evalBarWhite.style.height = `${whitePct.toFixed(1)}%`;
+    this.el.evalBarWhite.style.setProperty('--eval-pct', `${whitePct.toFixed(1)}%`);
     this.el.evalScore.textContent = text;
   }
 

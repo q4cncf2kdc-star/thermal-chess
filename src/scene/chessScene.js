@@ -62,8 +62,9 @@ export class ChessScene {
 
     // Camera
     const aspect = container.clientWidth / Math.max(1, container.clientHeight);
-    this.camera = new THREE.PerspectiveCamera(42, aspect, 0.1, 100);
-    this.camera.position.set(0, 9.2, 8.6);
+    this.camera = new THREE.PerspectiveCamera(42, aspect, 0.1, 120);
+    this.orientation = 'w';
+    this.cameraTransition = null;
 
     // OrbitControls
     this.controls = new OrbitControls(this.camera, this.renderer.domElement);
@@ -71,14 +72,13 @@ export class ChessScene {
     this.controls.dampingFactor = 0.07;
     this.controls.enablePan = false;
     this.controls.minDistance = 6.2;
-    this.controls.maxDistance = 19.0;
+    this.controls.maxDistance = 32.0;
     this.controls.minPolarAngle = 0.18;
     this.controls.maxPolarAngle = Math.PI / 2 - 0.12;
     this.controls.target.set(0, 0.1, 0);
 
-    // Smooth camera orientation flip animation
-    this.orientation = 'w';
-    this.cameraTransition = null;
+    // Apply initial desktop or mobile-framed camera position
+    this._applyResponsiveCamera(true);
 
     // Lighting
     this._setupLighting();
@@ -92,23 +92,41 @@ export class ChessScene {
     this.pieceMeshes = new Map(); // algebraic sq -> THREE.Group
     this.animations = []; // active move interpolations
 
-    // Legal Target 3D Reticles (subtle floating rings)
+    // Legal Target 3D Reticles (subtle dots for quiet moves, red rings for captures)
     this.markerGroup = new THREE.Group();
     this.scene.add(this.markerGroup);
-    this._markerGeomQuiet = new THREE.RingGeometry(0.16, 0.22, 28);
+    this._markerGeomQuiet = new THREE.CircleGeometry(0.135, 24);
     this._markerGeomQuiet.rotateX(-Math.PI / 2);
-    this._markerGeomCap = new THREE.RingGeometry(0.36, 0.43, 32);
+    this._markerGeomCap = new THREE.RingGeometry(0.36, 0.44, 32);
     this._markerGeomCap.rotateX(-Math.PI / 2);
     this._markerMatQuiet = new THREE.MeshBasicMaterial({
-      color: 0x38bdf8,
+      color: 0x7dd3fc,
       transparent: true,
-      opacity: 0.72,
+      opacity: 0.62,
       side: THREE.DoubleSide,
     });
     this._markerMatCap = new THREE.MeshBasicMaterial({
-      color: 0xf97316,
+      color: 0xef4444,
       transparent: true,
-      opacity: 0.85,
+      opacity: 0.9,
+      side: THREE.DoubleSide,
+    });
+
+    // Hint 3D Reticles (emerald glow from/to highlights)
+    this.hintGroup = new THREE.Group();
+    this.scene.add(this.hintGroup);
+    this._hintGeomRing = new THREE.RingGeometry(0.37, 0.45, 32);
+    this._hintGeomRing.rotateX(-Math.PI / 2);
+    this._hintMatFrom = new THREE.MeshBasicMaterial({
+      color: 0x34d399,
+      transparent: true,
+      opacity: 0.78,
+      side: THREE.DoubleSide,
+    });
+    this._hintMatTo = new THREE.MeshBasicMaterial({
+      color: 0x6ee7b7,
+      transparent: true,
+      opacity: 0.92,
       side: THREE.DoubleSide,
     });
 
@@ -323,9 +341,14 @@ export class ChessScene {
     this._onResize = () => {
       const w = this.container.clientWidth;
       const h = Math.max(1, this.container.clientHeight);
+      const prevNarrow = this._isNarrowViewport;
       this.camera.aspect = w / h;
       this.camera.updateProjectionMatrix();
       this.renderer.setSize(w, h);
+      const nowNarrow = w < 768 || (w / h) < 0.95;
+      if (nowNarrow !== prevNarrow || nowNarrow) {
+        this._applyResponsiveCamera(true);
+      }
     };
 
     dom.addEventListener('pointerdown', this._onPointerDown);
@@ -501,20 +524,45 @@ export class ChessScene {
   }
 
   /**
-   * Update highlighted squares (selected, legal targets, last move, king in check).
+   * Update highlighted squares (selected, optional legal targets, last move, king in check, hint).
    */
-  setSquareHighlights({ selected = null, legalMoves = [], lastMove = null, checkSquare = null }) {
+  setSquareHighlights({
+    selected = null,
+    legalMoves = [],
+    lastMove = null,
+    checkSquare = null,
+    showLegalHighlights = false,
+    hintMove = null,
+  }) {
     const states = this.squareStates;
     states.fill(0);
 
-    // Clear 3D target markers
+    // Clear 3D target & hint markers
     while (this.markerGroup.children.length > 0) {
       this.markerGroup.remove(this.markerGroup.children[0]);
+    }
+    while (this.hintGroup.children.length > 0) {
+      this.hintGroup.remove(this.hintGroup.children[0]);
     }
 
     if (lastMove) {
       if (lastMove.from) states[squareToIndices(lastMove.from).idx] = 4;
       if (lastMove.to) states[squareToIndices(lastMove.to).idx] = 4;
+    }
+
+    if (hintMove && hintMove.from && hintMove.to) {
+      states[squareToIndices(hintMove.from).idx] = 6;
+      states[squareToIndices(hintMove.to).idx] = 7;
+
+      const fromRing = new THREE.Mesh(this._hintGeomRing, this._hintMatFrom);
+      const fromPos = squareToWorld(hintMove.from);
+      fromRing.position.set(fromPos.x, 0.036, fromPos.z);
+      this.hintGroup.add(fromRing);
+
+      const toRing = new THREE.Mesh(this._hintGeomRing, this._hintMatTo);
+      const toPos = squareToWorld(hintMove.to);
+      toRing.position.set(toPos.x, 0.038, toPos.z);
+      this.hintGroup.add(toRing);
     }
 
     if (checkSquare) {
@@ -525,18 +573,20 @@ export class ChessScene {
       states[squareToIndices(selected).idx] = 1;
     }
 
-    for (const mv of legalMoves) {
-      const { idx } = squareToIndices(mv.to);
-      const isCap = Boolean(mv.captured || (mv.flags && mv.flags.includes('e')));
-      states[idx] = isCap ? 3 : 2;
+    if (showLegalHighlights) {
+      for (const mv of legalMoves) {
+        const { idx } = squareToIndices(mv.to);
+        const isCap = Boolean(mv.captured || (mv.flags && mv.flags.includes('e')));
+        states[idx] = isCap ? 3 : 2;
 
-      const marker = new THREE.Mesh(
-        isCap ? this._markerGeomCap : this._markerGeomQuiet,
-        isCap ? this._markerMatCap : this._markerMatQuiet,
-      );
-      const pos = squareToWorld(mv.to);
-      marker.position.set(pos.x, 0.032, pos.z);
-      this.markerGroup.add(marker);
+        const marker = new THREE.Mesh(
+          isCap ? this._markerGeomCap : this._markerGeomQuiet,
+          isCap ? this._markerMatCap : this._markerMatQuiet,
+        );
+        const pos = squareToWorld(mv.to);
+        marker.position.set(pos.x, 0.032, pos.z);
+        this.markerGroup.add(marker);
+      }
     }
 
     // Immediately upload updated square states into GPU DataTexture
@@ -547,28 +597,61 @@ export class ChessScene {
     stateTex.needsUpdate = true;
   }
 
+  _getCameraPreset(color = this.orientation) {
+    const w = this.container.clientWidth;
+    const h = Math.max(1, this.container.clientHeight);
+    const aspect = w / h;
+    const isNarrow = w < 768 || aspect < 0.95;
+    this._isNarrowViewport = isNarrow;
+    const sign = color === 'w' ? 1 : -1;
+
+    if (!isNarrow) {
+      return {
+        pos: new THREE.Vector3(0, 9.2, sign * 8.6),
+        fogDensity: 0.022,
+      };
+    }
+
+    // Pull mobile camera back smoothly based on viewport aspect so outer plinth edges never clip
+    const tanHalfFov = Math.tan((this.camera.fov * Math.PI) / 360);
+    const elevRad = (54 * Math.PI) / 180;
+    const neededDist = 5.15 / (tanHalfFov * Math.max(0.42, aspect)) + 2.85;
+    const dist = Math.max(13.5, Math.min(31.0, neededDist));
+    const targetY = dist * Math.sin(elevRad);
+    const targetZ = sign * dist * Math.cos(elevRad);
+
+    return {
+      pos: new THREE.Vector3(0, targetY, targetZ),
+      fogDensity: Math.min(0.022, 0.022 * (12.6 / dist)),
+    };
+  }
+
+  _applyResponsiveCamera(instant = true) {
+    const { pos, fogDensity } = this._getCameraPreset(this.orientation);
+    this.controls.maxDistance = Math.max(32.0, pos.length() + 6.0);
+    if (this.scene.fog) {
+      this.scene.fog.density = fogDensity;
+    }
+    if (instant) {
+      this.cameraTransition = null;
+      this.camera.position.copy(pos);
+      this.controls.update();
+    } else {
+      this.cameraTransition = {
+        startPos: this.camera.position.clone(),
+        endPos: pos,
+        elapsed: 0,
+        duration: 0.65,
+      };
+    }
+  }
+
   /**
    * Smoothly orbit camera to White or Black perspective.
    */
   setOrientation(color, instant = false) {
     this.orientation = color;
-    const isNarrow = this.container.clientWidth < 680;
-    const targetZ = (color === 'w' ? 1 : -1) * (isNarrow ? 10.6 : 8.6);
-    const targetY = isNarrow ? 11.0 : 9.2;
-    const endPos = new THREE.Vector3(0, targetY, targetZ);
-
-    if (instant) {
-      this.camera.position.copy(endPos);
-      this.controls.update();
-      return;
-    }
-
-    this.cameraTransition = {
-      startPos: this.camera.position.clone(),
-      endPos,
-      elapsed: 0,
-      duration: 0.65,
-    };
+    this._applyResponsiveCamera(instant);
   }
 
   flipBoard() {
@@ -619,10 +702,16 @@ export class ChessScene {
     u.uEvalSwing.value = this.evalSwing;
     u.uEvalBalance.value += (this.targetEvalBalance - u.uEvalBalance.value) * Math.min(1, dt * 4.0);
 
-    // 2. Subtle hover pulse on 3D legal markers
+    // 2. Subtle hover pulse on 3D legal & hint markers
     if (this.markerGroup.children.length > 0) {
       const s = 1.0 + Math.sin(elapsed * 5.0) * 0.06;
       for (const m of this.markerGroup.children) {
+        m.scale.setScalar(s);
+      }
+    }
+    if (this.hintGroup.children.length > 0) {
+      const s = 1.0 + Math.sin(elapsed * 5.6) * 0.08;
+      for (const m of this.hintGroup.children) {
         m.scale.setScalar(s);
       }
     }

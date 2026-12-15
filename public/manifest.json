@@ -1,0 +1,25 @@
+{
+  "name": "Thermal Chess",
+  "short_name": "Thermal Chess",
+  "description": "3D procedural chess with a real-time GLSL Thermal Control Field shader, Web Worker engine, Dual-Brain AI, and PeerJS multiplayer.",
+  "start_url": "./",
+  "scope": "./",
+  "display": "standalone",
+  "orientation": "any",
+  "background_color": "#07090d",
+  "theme_color": "#07090d",
+  "icons": [
+    {
+      "src": "./icons/icon-192.png",
+      "sizes": "192x192",
+      "type": "image/png",
+      "purpose": "any maskable"
+    },
+    {
+      "src": "./icons/icon-512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "any maskable"
+    }
+  ]
+}

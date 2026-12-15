@@ -127,21 +127,33 @@ const fragmentShader = /* glsl */ `
       color = mix(color, selCol, 0.22);
       color += selCol * frame * 0.85;
     } else if (abs(state - 2.0) < 0.25) {
-      float pulse = 0.82 + 0.18 * sin(uTime * 4.5);
-      float dotMask = smoothstep(0.19, 0.13, distSqCenter);
-      float ringMask = smoothstep(0.26, 0.21, distSqCenter) - smoothstep(0.21, 0.17, distSqCenter);
-      color += vec3(0.35, 0.92, 0.98) * (dotMask * 0.45 + ringMask * 0.65) * pulse;
+      float pulse = 0.86 + 0.14 * sin(uTime * 4.0);
+      float dotMask = smoothstep(0.16, 0.11, distSqCenter);
+      color += vec3(0.55, 0.90, 1.0) * (dotMask * 0.42) * pulse;
     } else if (abs(state - 3.0) < 0.25) {
-      float pulse = 0.78 + 0.22 * sin(uTime * 6.0);
+      float pulse = 0.80 + 0.20 * sin(uTime * 5.8);
       float corner = step(0.28, max(abs(cellUv.x - 0.5), abs(cellUv.y - 0.5)));
-      float ring = smoothstep(0.45, 0.38, distSqCenter) - smoothstep(0.36, 0.30, distSqCenter);
-      color += vec3(1.0, 0.32, 0.22) * (ring * 0.85 + bevelGlow * corner * 0.55) * pulse;
+      float ring = smoothstep(0.45, 0.39, distSqCenter) - smoothstep(0.36, 0.30, distSqCenter);
+      color += vec3(0.98, 0.18, 0.20) * (ring * 0.92 + bevelGlow * corner * 0.50) * pulse;
     } else if (abs(state - 5.0) < 0.25) {
       float pulse = 0.62 + 0.38 * sin(uTime * 8.5);
       float alertRadial = smoothstep(0.55, 0.12, distSqCenter);
       vec3 checkCol = vec3(1.0, 0.12, 0.14);
       color = mix(color, checkCol, alertRadial * 0.58 * pulse);
       color += checkCol * bevelGlow * 0.8 * pulse;
+    } else if (abs(state - 6.0) < 0.25) {
+      float pulse = 0.78 + 0.22 * sin(uTime * 5.2);
+      float frame = smoothstep(0.13, 0.035, minEdge) * grout;
+      vec3 hintFromCol = vec3(0.20, 0.95, 0.66);
+      color = mix(color, hintFromCol, 0.24 * pulse);
+      color += hintFromCol * frame * 0.95 * pulse;
+    } else if (abs(state - 7.0) < 0.25) {
+      float pulse = 0.76 + 0.24 * sin(uTime * 5.8);
+      float frame = smoothstep(0.13, 0.035, minEdge) * grout;
+      float ring = smoothstep(0.36, 0.29, distSqCenter) - smoothstep(0.26, 0.20, distSqCenter);
+      vec3 hintToCol = vec3(0.22, 0.98, 0.72);
+      color = mix(color, hintToCol, 0.26 * pulse);
+      color += hintToCol * (frame * 0.9 + ring * 0.95) * pulse;
     }
 
     if (uHoverSquare >= 0.0 && abs(sqIdx - uHoverSquare) < 0.25) {

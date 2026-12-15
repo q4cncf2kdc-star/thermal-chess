@@ -11,6 +11,21 @@ import {
 } from './ai/llmLayer.js';
 import { MultiplayerClient } from './net/multiplayer.js';
 import { HudController } from './ui/hud.js';
+import {
+  clearSavedMatch,
+  computeCapturedAndMaterial,
+  explainHintMove,
+  loadSavedMatch,
+  loadUiSettings,
+  saveActiveMatch,
+  saveUiSettings,
+} from './engine/chessHelpers.js';
+
+const ARENA_SPEED_MS = {
+  slow: 1400,
+  med: 600,
+  fast: 120,
+};
 
 /**
  * Thermal Chess — Main Application Orchestrator
@@ -24,6 +39,7 @@ class ThermalChessApp {
     this.engine = new EngineClient();
     this.sound = new SoundEngine();
     this.llmConfig = loadLlmConfig();
+    this.uiSettings = loadUiSettings();
 
     // Game State
     this.mode = 'solo'; // 'solo' | 'arena' | 'multi'
@@ -32,14 +48,20 @@ class ThermalChessApp {
     this.selectedSquare = null;
     this.legalTargets = [];
     this.lastMove = null;
+    this.hintMove = null;
+    this.hintThinking = false;
     this.lastEvalCp = 0;
     this.aiThinking = false;
     this.gameToken = 0;
     this.llmAbort = null;
 
+    // PWA Install Prompt
+    this.deferredInstallPrompt = null;
+
     // AI vs AI Arena State
     this.arenaRunning = false;
     this.arenaTimer = null;
+    this.arenaSpeed = 'med';
     this.arenaConfig = {
       whiteBrain: 'engine:3',
       whitePersona: 'Positional',
@@ -53,7 +75,7 @@ class ThermalChessApp {
       onChallengeFriend: () => this.startHostRoom(),
       onDisconnectRoom: () => this.leaveMultiplayer(),
       onFlipBoard: () => this.flipBoard(),
-      onResetGame: () => this.resetGame(true),
+      onResetGame: () => this.resetGame(true, { clearStorage: true }),
       onToggleMute: () => {
         const muted = this.sound.toggleMute();
         this.hud.setMutedUI(muted);
@@ -78,12 +100,22 @@ class ThermalChessApp {
       },
       onArenaToggle: () => this.toggleArena(),
       onArenaStep: () => this.stepArenaOnce(),
+      onArenaSpeedChange: (speed) => {
+        if (ARENA_SPEED_MS[speed] !== undefined) {
+          this.arenaSpeed = speed;
+        }
+      },
+      onRequestHint: () => this.requestHint(),
+      onSettingsChange: (patch) => this._updateUiSettings(patch),
+      onInstallApp: () => this.handleInstallApp(),
       onThermalIntensityChange: (val) => this.scene.setThermalIntensity(val),
     });
 
     this.hud.setMutedUI(this.sound.muted);
     this.hud.setDepthUI(this.engineDepth);
+    this.hud.setArenaSpeedUI(this.arenaSpeed);
     this.hud.syncLlmConfigUI(this.llmConfig);
+    this.hud.syncSettingsUI(this.uiSettings);
     this._refreshArenaLabel();
 
     // 2. Initialize 3D Three.js Scene
@@ -94,6 +126,9 @@ class ThermalChessApp {
 
     // Unlock Web Audio on first user interaction
     window.addEventListener('pointerdown', () => this.sound.unlock(), { once: true });
+
+    // Capture native PWA install prompt & register lightweight service worker
+    this._setupPwaInstall();
 
     // 3. Initialize PeerJS Multiplayer
     this.multi = new MultiplayerClient({
@@ -118,7 +153,7 @@ class ThermalChessApp {
       },
       onMove: (uci) => this._handleRemoteUciMove(uci),
       onReset: () => {
-        this.resetGame(false);
+        this.resetGame(false, { clearStorage: true });
         this.hud.showToast('Opponent reset the board');
       },
       onDisconnected: () => {
@@ -129,22 +164,26 @@ class ThermalChessApp {
       },
     });
 
-    // 4. Sync initial board & thermal field
-    this.scene.syncBoard(this.chess);
-    this._refreshThermalAndHighlights();
-    this._updateTurnPill();
-
-    // 5. Auto-join if ?room=ID is present in URL
+    // 4. Auto-join ?room=ID if present; otherwise restore any auto-saved match
     const params = new URLSearchParams(window.location.search);
     const roomParam = params.get('room');
     if (roomParam) {
       this.mode = 'multi';
       this.humanColor = 'b';
       this.hud.setModeUI('multi');
+      this.scene.syncBoard(this.chess);
       this.scene.setOrientation('b', true);
       this.hud.setBoardFlipped(true);
+      this._refreshCapturedPieces();
+      this._refreshThermalAndHighlights();
+      this._updateTurnPill();
       this.multi.joinRoom(roomParam);
       this.hud.showToast(`Joining room ${roomParam} as Black...`);
+    } else if (!this._restoreSavedMatch()) {
+      this.scene.syncBoard(this.chess);
+      this._refreshCapturedPieces();
+      this._refreshThermalAndHighlights();
+      this._updateTurnPill();
     }
   }
 
@@ -170,9 +209,9 @@ class ThermalChessApp {
       this.humanColor = 'w';
       this.scene.setOrientation('w');
       this.hud.setBoardFlipped(false);
-      this.resetGame(false);
+      this.resetGame(false, { clearStorage: true });
     } else if (newMode === 'arena') {
-      this.resetGame(false);
+      this.resetGame(false, { clearStorage: true });
       this._refreshArenaLabel();
       this.hud.setArenaState({ running: false });
       this.hud.setCommentary({
@@ -231,21 +270,27 @@ class ThermalChessApp {
     this.hud.setBoardFlipped(orientation === 'b');
   }
 
-  resetGame(notifyPeer = false) {
+  resetGame(notifyPeer = false, { clearStorage = false } = {}) {
     this._cancelPendingAI();
     this.arenaRunning = false;
     clearTimeout(this.arenaTimer);
+
+    if (clearStorage) {
+      clearSavedMatch();
+    }
 
     this.chess.reset();
     this.selectedSquare = null;
     this.legalTargets = [];
     this.lastMove = null;
+    this.hintMove = null;
     this.lastEvalCp = 0;
 
     this.scene.syncBoard(this.chess);
     this.scene.setEvalBalance(0);
     this.hud.setEvaluation(0);
     this.hud.renderHistory([]);
+    this._refreshCapturedPieces();
     this._refreshThermalAndHighlights();
     this._updateTurnPill();
 
@@ -264,9 +309,218 @@ class ThermalChessApp {
     }
   }
 
+  _updateUiSettings(patch) {
+    this.uiSettings = { ...this.uiSettings, ...patch };
+    saveUiSettings(this.uiSettings);
+    this.hud.syncSettingsUI(this.uiSettings);
+    if (!this.uiSettings.showHintBtn && this.hintMove) {
+      this.hintMove = null;
+    }
+    if (this.uiSettings.showCapturedPieces) {
+      this._refreshCapturedPieces();
+    }
+    this._refreshThermalAndHighlights();
+  }
+
+  _refreshCapturedPieces() {
+    const data = computeCapturedAndMaterial(this.chess);
+    this.hud.renderCaptured(data);
+  }
+
+  _persistMatchState() {
+    if (this.chess.history().length === 0) return;
+    saveActiveMatch({
+      mode: this.mode,
+      pgn: this.chess.pgn(),
+      fen: this.chess.fen(),
+      history: this.chess.history(),
+      lastMove: this.lastMove,
+      lastEvalCp: this.lastEvalCp,
+      humanColor: this.humanColor,
+      engineDepth: this.engineDepth,
+      savedAt: Date.now(),
+    });
+  }
+
+  _restoreSavedMatch() {
+    const saved = loadSavedMatch();
+    if (!saved) return false;
+
+    const restoredMode = saved.mode === 'arena' ? 'arena' : 'solo';
+    const temp = new Chess();
+    let loaded = false;
+    if (saved.pgn) {
+      try {
+        temp.loadPgn(saved.pgn);
+        loaded = true;
+      } catch {
+        loaded = false;
+      }
+    }
+    if (!loaded && saved.fen) {
+      try {
+        temp.load(saved.fen);
+        loaded = true;
+      } catch {
+        loaded = false;
+      }
+    }
+    if (!loaded || temp.history().length === 0) {
+      return false;
+    }
+
+    this.chess = temp;
+    this.mode = restoredMode;
+    this.humanColor = saved.humanColor === 'b' ? 'b' : 'w';
+    if ([2, 3, 4].includes(saved.engineDepth)) {
+      this.engineDepth = saved.engineDepth;
+    }
+    this.lastMove = saved.lastMove || null;
+    this.lastEvalCp = typeof saved.lastEvalCp === 'number' ? saved.lastEvalCp : 0;
+
+    this.hud.setModeUI(this.mode);
+    this.hud.setDepthUI(this.engineDepth);
+    this.hud.setEvaluation(this.lastEvalCp);
+    this.hud.renderHistory(this.chess.history());
+    this.scene.syncBoard(this.chess);
+    this.scene.setOrientation(this.humanColor, true);
+    this.hud.setBoardFlipped(this.humanColor === 'b');
+    this.scene.setEvalBalance(Math.tanh(this.lastEvalCp / 550));
+    this._refreshCapturedPieces();
+    this._refreshThermalAndHighlights();
+    this._updateTurnPill();
+
+    if (this.mode === 'arena') {
+      this._refreshArenaLabel();
+      this.hud.setArenaState({ running: false });
+    }
+
+    const plyCount = this.chess.history().length;
+    this.hud.setCommentary({
+      badge: 'MATCH RESTORED',
+      telemetry: `${plyCount} ${plyCount === 1 ? 'ply' : 'plies'} recovered`,
+      text: 'Resumed your saved match automatically. Click Reset anytime to start fresh.',
+    });
+    this.hud.showToast(`Restored saved match (${plyCount} moves)`);
+
+    // If phone slept during Solo AI's turn, resume AI reply automatically
+    if (this.mode === 'solo' && !this.chess.isGameOver() && this.chess.turn() !== this.humanColor) {
+      this._triggerSoloAiTurn();
+    }
+
+    return true;
+  }
+
+  async requestHint() {
+    if (this.hintThinking || this.aiThinking || this.chess.isGameOver()) return;
+    if (this.mode === 'multi') {
+      this.hud.showToast('Hints are disabled in 2P Link matches');
+      return;
+    }
+    if (this.mode === 'arena') {
+      this.hud.showToast('Switch to Solo vs AI to request a hint');
+      return;
+    }
+    if (this.chess.turn() !== this.humanColor) return;
+
+    const token = this.gameToken;
+    this.hintThinking = true;
+    this.hud.setHintBusy(true);
+
+    try {
+      const result = await this.engine.search(this.chess.fen(), Math.min(3, this.engineDepth), 2400);
+      if (token !== this.gameToken) return;
+
+      if (!result || !result.bestMove) {
+        this.hud.showToast('No hint available for this position');
+        return;
+      }
+
+      const best = result.bestMove;
+      this.hintMove = { from: best.from, to: best.to };
+      this._refreshThermalAndHighlights();
+
+      const explanation = explainHintMove(this.chess, best);
+      this.hud.setCommentary({
+        badge: 'TACTICAL HINT',
+        telemetry: `${best.from} → ${best.to} · ${best.san}`,
+        text: explanation,
+        accent: 'cryo',
+      });
+    } catch (err) {
+      if (err?.message !== 'ABORTED') {
+        this.hud.showToast(`Hint failed: ${err?.message || err}`);
+      }
+    } finally {
+      this.hintThinking = false;
+      this.hud.setHintBusy(false);
+    }
+  }
+
+  _setupPwaInstall() {
+    window.addEventListener('beforeinstallprompt', (e) => {
+      e.preventDefault();
+      this.deferredInstallPrompt = e;
+    });
+
+    window.addEventListener('appinstalled', () => {
+      this.deferredInstallPrompt = null;
+      this.hud.showInstallTooltip('');
+      this.hud.showToast('Thermal Chess added to Home Screen!');
+    });
+
+    if ('serviceWorker' in navigator) {
+      window.addEventListener('load', () => {
+        navigator.serviceWorker.register('./sw.js').catch(() => {
+          // Ignore SW registration errors in restricted contexts
+        });
+      });
+    }
+  }
+
+  async handleInstallApp() {
+    const isStandalone =
+      window.matchMedia?.('(display-mode: standalone)').matches || window.navigator.standalone === true;
+
+    if (isStandalone) {
+      this.hud.showInstallTooltip('Thermal Chess is already installed on your Home Screen.');
+      this.hud.showToast('Already running in standalone mode');
+      return;
+    }
+
+    if (this.deferredInstallPrompt) {
+      this.hud.showInstallTooltip('');
+      const promptEvent = this.deferredInstallPrompt;
+      this.deferredInstallPrompt = null;
+      await promptEvent.prompt();
+      const choice = await promptEvent.userChoice.catch(() => ({ outcome: 'dismissed' }));
+      if (choice?.outcome === 'accepted') {
+        this.hud.showToast('Installing Thermal Chess...');
+      }
+      return;
+    }
+
+    const ua = navigator.userAgent || '';
+    const isIos =
+      /iPad|iPhone|iPod/i.test(ua) ||
+      (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
+
+    if (isIos) {
+      this.hud.showInstallTooltip(
+        '<strong>1.</strong> Tap <strong>Share</strong> in Safari&apos;s toolbar &nbsp;→&nbsp; <strong>2.</strong> Tap <strong>Add to Home Screen</strong>.',
+      );
+    } else {
+      this.hud.showInstallTooltip(
+        'Open your browser menu and select <strong>Install app</strong> / <strong>Add to Home Screen</strong> (on iOS Safari: tap <strong>Share</strong> → <strong>Add to Home Screen</strong>).',
+      );
+    }
+  }
+
   _cancelPendingAI() {
     this.gameToken++;
     this.aiThinking = false;
+    this.hintThinking = false;
+    this.hud.setHintBusy(false);
     if (this.llmAbort) {
       this.llmAbort.abort();
       this.llmAbort = null;
@@ -365,6 +619,7 @@ class ThermalChessApp {
 
   _afterMoveApplied(moveObj, { source, knownEvalCp = null }) {
     this.lastMove = { from: moveObj.from, to: moveObj.to };
+    this.hintMove = null;
     this.scene.animateMove(moveObj, this.chess);
 
     // Tactile sound effects
@@ -385,6 +640,7 @@ class ThermalChessApp {
     }
 
     this.hud.renderHistory(this.chess.history());
+    this._refreshCapturedPieces();
     this._refreshThermalAndHighlights();
     this._updateTurnPill();
 
@@ -401,6 +657,9 @@ class ThermalChessApp {
       const winnerEval = this.chess.turn() === 'w' ? -30000 : 30000;
       this._applyEvaluationUpdate(winnerEval);
     }
+
+    // Auto-save active match state after every move
+    this._persistMatchState();
 
     if (source === 'human' && !this.chess.isGameOver() && this.mode === 'multi') {
       this.hud.setCommentary({
@@ -425,6 +684,10 @@ class ThermalChessApp {
     this.hud.setEvaluation(newEvalCp);
     const normalizedBalance = Math.tanh(newEvalCp / 550);
     this.scene.setEvalBalance(normalizedBalance);
+
+    if (this.chess.history().length > 0) {
+      this._persistMatchState();
+    }
 
     // Detect major evaluation swings (>= 160cp shift) -> GLSL shockwave + Web Audio synth distortion
     const clampedPrev = Math.max(-1500, Math.min(1500, prev));
@@ -461,6 +724,8 @@ class ThermalChessApp {
       legalMoves: this.legalTargets,
       lastMove: this.lastMove,
       checkSquare,
+      showLegalHighlights: this.uiSettings.showLegalHighlights,
+      hintMove: this.hintMove,
     });
   }
 
@@ -637,24 +902,28 @@ class ThermalChessApp {
 
   toggleArena() {
     if (this.mode !== 'arena') return;
-    if (this.chess.isGameOver()) {
-      this.resetGame(false);
-    }
-    this.arenaRunning = !this.arenaRunning;
-    this.hud.setArenaState({ running: this.arenaRunning });
     if (this.arenaRunning) {
-      this._runArenaLoop();
-    } else {
+      this.arenaRunning = false;
       clearTimeout(this.arenaTimer);
+      this._cancelPendingAI();
+      this.hud.setArenaState({ running: false });
+      this._updateTurnPill();
+      return;
     }
+    if (this.chess.isGameOver()) {
+      this.resetGame(false, { clearStorage: true });
+    }
+    this.arenaRunning = true;
+    this.hud.setArenaState({ running: true });
+    this._runArenaLoop();
   }
 
   async stepArenaOnce() {
-    if (this.mode !== 'arena' || this.aiThinking || this.chess.isGameOver()) return;
+    if (this.mode !== 'arena' || this.aiThinking || this.chess.isGameOver()) return false;
     const isWhite = this.chess.turn() === 'w';
     const spec = isWhite ? this.arenaConfig.whiteBrain : this.arenaConfig.blackBrain;
     const persona = isWhite ? this.arenaConfig.whitePersona : this.arenaConfig.blackPersona;
-    await this._executeAiTurn(this._parseBrainSpec(spec, persona));
+    return this._executeAiTurn(this._parseBrainSpec(spec, persona));
   }
 
   async _runArenaLoop() {
@@ -670,7 +939,8 @@ class ThermalChessApp {
       this.hud.setArenaState({ running: false });
       return;
     }
-    this.arenaTimer = setTimeout(() => this._runArenaLoop(), 520);
+    const delayMs = ARENA_SPEED_MS[this.arenaSpeed] ?? ARENA_SPEED_MS.med;
+    this.arenaTimer = setTimeout(() => this._runArenaLoop(), delayMs);
   }
 }
 
