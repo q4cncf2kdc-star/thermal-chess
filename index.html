@@ -1,0 +1,270 @@
+<!DOCTYPE html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover" />
+    <meta name="theme-color" content="#07090d" />
+    <link
+      rel="icon"
+      type="image/svg+xml"
+      href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Cdefs%3E%3ClinearGradient id='g' x1='0' y1='0' x2='1' y2='1'%3E%3Cstop offset='0' stop-color='%2338bdf8'/%3E%3Cstop offset='1' stop-color='%23f97316'/%3E%3C/linearGradient%3E%3C/defs%3E%3Crect width='64' height='64' rx='14' fill='%2307090d'/%3E%3Ccircle cx='32' cy='32' r='18' fill='url(%23g)'/%3E%3C/svg%3E"
+    />
+    <title>Thermal Chess — 3D Control Field &amp; Dual-Brain AI</title>
+    <meta
+      name="description"
+      content="High-performance 3D procedural chess with a real-time GLSL Thermal Control Field shader, Web Worker Alpha-Beta engine, optional Local/BYOK LLM personas, and PeerJS WebRTC multiplayer."
+    />
+    <link rel="preconnect" href="https://fonts.googleapis.com" />
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+    <link
+      href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;600&display=swap"
+      rel="stylesheet"
+    />
+  </head>
+  <body>
+    <!-- Full-Viewport 3D WebGL Canvas -->
+    <div id="canvas-container" aria-label="3D Chessboard Viewport"></div>
+
+    <!-- Minimal Obsidian Glass HUD Overlay -->
+    <div id="hud" class="hud">
+      <!-- Top Navigation & Status Bar -->
+      <header class="hud-topbar">
+        <div class="brand-cluster glass-pill">
+          <span class="thermal-dot" aria-hidden="true"></span>
+          <h1 class="brand-title">THERMAL CHESS</h1>
+        </div>
+
+        <nav class="mode-switcher glass-pill" aria-label="Game Mode">
+          <button id="mode-solo" class="mode-btn active" data-mode="solo">Solo vs AI</button>
+          <button id="mode-arena" class="mode-btn" data-mode="arena">AI Arena</button>
+          <button id="mode-multi" class="mode-btn" data-mode="multi">2P Link</button>
+        </nav>
+
+        <div id="turn-pill" class="turn-pill glass-pill" role="status" aria-live="polite">
+          <span id="turn-swatch" class="turn-swatch white"></span>
+          <span id="turn-text">White to Move</span>
+        </div>
+
+        <div class="action-cluster glass-pill">
+          <button id="btn-challenge" class="icon-btn" title="Challenge Friend (Copy 2P Link)" aria-label="Challenge Friend">
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M10 13a5 5 0 0 0 7.54.54l3-3a5 5 0 0 0-7.07-7.07l-1.72 1.71"/><path d="M14 11a5 5 0 0 0-7.54-.54l-3 3a5 5 0 0 0 7.07 7.07l1.71-1.71"/></svg>
+          </button>
+          <button id="btn-flip" class="icon-btn" title="Flip Board" aria-label="Flip Board">
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12a9 9 0 0 0-9-9 9.75 9.75 0 0 0-6.74 2.74L3 8"/><path d="M3 3v5h5"/><path d="M3 12a9 9 0 0 0 9 9 9.75 9.75 0 0 0 6.74-2.74L21 16"/><path d="M16 16h5v5"/></svg>
+          </button>
+          <button id="btn-reset" class="icon-btn" title="Reset Game" aria-label="Reset Game">
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 12a9 9 0 1 0 9-9 9.75 9.75 0 0 0-6.74 2.74L3 8"/><path d="M3 3v5h5"/></svg>
+          </button>
+          <button id="btn-mute" class="icon-btn" title="Toggle Sound" aria-label="Toggle Sound">
+            <svg id="icon-sound-on" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"/><path d="M15.54 8.46a5 5 0 0 1 0 7.07"/><path d="M19.07 4.93a10 10 0 0 1 0 14.14"/></svg>
+            <svg id="icon-sound-off" class="hidden" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"/><line x1="22" y1="9" x2="16" y2="15"/><line x1="16" y1="9" x2="22" y2="15"/></svg>
+          </button>
+          <button id="btn-history" class="icon-btn" title="Toggle Move History" aria-label="Toggle Move History">
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><line x1="8" y1="6" x2="21" y2="6"/><line x1="8" y1="12" x2="21" y2="12"/><line x1="8" y1="18" x2="21" y2="18"/><line x1="3" y1="6" x2="3.01" y2="6"/><line x1="3" y1="12" x2="3.01" y2="12"/><line x1="3" y1="18" x2="3.01" y2="18"/></svg>
+          </button>
+          <button id="btn-settings" class="icon-btn primary-icon" title="Dual-Brain &amp; Settings" aria-label="Open Settings">
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 0 1 0 2.83 2 2 0 0 1-2.83 0l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-2 2 2 2 0 0 1-2-2v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 0 1-2.83 0 2 2 0 0 1 0-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1-2-2 2 2 0 0 1 2-2h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 0 1 0-2.83 2 2 0 0 1 2.83 0l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 2-2 2 2 0 0 1 2 2v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 0 1 2.83 0 2 2 0 0 1 0 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 2 2 2 2 0 0 1-2 2h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg>
+          </button>
+        </div>
+      </header>
+
+      <!-- Left Live Centipawn Evaluation Bar -->
+      <aside id="eval-bar-wrap" class="eval-bar-wrap glass-panel" aria-label="Engine Evaluation">
+        <div class="eval-bar-track">
+          <div id="eval-bar-white" class="eval-bar-white" style="height: 50%"></div>
+        </div>
+        <span id="eval-score" class="eval-score">0.0</span>
+      </aside>
+
+      <!-- Compact Move History Rail -->
+      <aside id="history-panel" class="history-panel glass-panel" aria-label="Move History">
+        <div class="panel-header">
+          <span class="panel-label">MOVES</span>
+          <span id="move-count" class="panel-meta">0</span>
+        </div>
+        <div id="move-list" class="move-list">
+          <div class="move-empty">Click any piece to begin</div>
+        </div>
+      </aside>
+
+      <!-- Bottom-Center AI vs AI Arena Quick Controls -->
+      <div id="arena-bar" class="arena-bar glass-pill hidden">
+        <span id="arena-matchup" class="arena-matchup">White: Engine D3 vs Black: Engine D3</span>
+        <button id="btn-arena-toggle" class="pill-btn accent">Start Match</button>
+        <button id="btn-arena-step" class="pill-btn">Step</button>
+      </div>
+
+      <!-- Bottom-Left Live Commentary & Telemetry Feed -->
+      <section id="commentary-feed" class="commentary-feed glass-panel" aria-label="Live Tactical Commentary">
+        <div class="commentary-meta">
+          <span id="commentary-badge" class="commentary-badge">ENGINE · D3</span>
+          <span id="telemetry-text" class="telemetry-text">Thermal field active</span>
+        </div>
+        <p id="commentary-text" class="commentary-text">
+          Cyan marks White attack pressure; molten amber marks Black pressure. Click a piece to move.
+        </p>
+      </section>
+
+      <!-- Collapsible Settings & Dual-Brain Drawer -->
+      <aside id="settings-drawer" class="settings-drawer glass-panel" aria-label="Settings and Dual-Brain AI">
+        <div class="drawer-header">
+          <h2>DUAL-BRAIN &amp; SYSTEM</h2>
+          <button id="btn-close-settings" class="icon-btn" aria-label="Close Settings">
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg>
+          </button>
+        </div>
+
+        <div class="drawer-body">
+          <!-- Built-In Engine -->
+          <section class="drawer-section">
+            <h3 class="section-title">Built-In Worker Engine</h3>
+            <label class="field-label">Search Depth Preset</label>
+            <div class="segmented" id="depth-selector">
+              <button class="seg-btn" data-depth="2">Depth 2</button>
+              <button class="seg-btn active" data-depth="3">Depth 3</button>
+              <button class="seg-btn" data-depth="4">Depth 4</button>
+            </div>
+            <p class="field-hint">Alpha-Beta pruning + quiescence search + piece-square tables in a dedicated Web Worker.</p>
+          </section>
+
+          <!-- Optional LLM Layer -->
+          <section class="drawer-section">
+            <h3 class="section-title">Optional LLM Layer (Zero Illegal Moves)</h3>
+            <label class="field-label" for="llm-provider">Provider</label>
+            <select id="llm-provider" class="glass-input">
+              <option value="off">Off — Pure Built-in Engine</option>
+              <option value="ollama">Localhost — Ollama (localhost:11434)</option>
+              <option value="lmstudio">Localhost — LM Studio (localhost:1234/v1)</option>
+              <option value="gemini">BYOK Cloud — Google Gemini</option>
+              <option value="openai">BYOK Cloud — OpenAI</option>
+              <option value="anthropic">BYOK Cloud — Anthropic Claude</option>
+            </select>
+
+            <div id="llm-options-wrap" class="sub-fields hidden">
+              <label class="field-label">Tactical Persona</label>
+              <div class="segmented" id="persona-selector">
+                <button class="seg-btn active" data-persona="Aggressive">Aggressive</button>
+                <button class="seg-btn" data-persona="Positional">Positional</button>
+                <button class="seg-btn" data-persona="Chaotic">Chaotic</button>
+              </div>
+
+              <!-- Localhost Endpoint & Model -->
+              <div id="llm-local-fields" class="sub-fields hidden">
+                <label class="field-label" for="llm-local-url">Endpoint URL</label>
+                <input id="llm-local-url" class="glass-input" type="text" placeholder="http://localhost:11434" />
+                <label class="field-label" for="llm-local-model">Custom Model Name</label>
+                <input id="llm-local-model" class="glass-input" type="text" placeholder="llama3.2" />
+              </div>
+
+              <!-- BYOK Cloud Model & Key -->
+              <div id="llm-cloud-fields" class="sub-fields hidden">
+                <label class="field-label" for="llm-cloud-model">Model Name</label>
+                <input id="llm-cloud-model" class="glass-input" type="text" />
+                <label class="field-label" for="llm-api-key">API Key (Stored in localStorage only)</label>
+                <div class="input-row">
+                  <input id="llm-api-key" class="glass-input" type="password" autocomplete="off" placeholder="Paste API key..." />
+                  <button id="btn-clear-key" class="pill-btn" type="button">Clear</button>
+                </div>
+              </div>
+
+              <p class="field-hint">
+                Receives FEN + engine's top 5 legal moves, picks strictly from those 5, and streams a 1-sentence roast.
+              </p>
+            </div>
+          </section>
+
+          <!-- AI vs AI Arena Matchup -->
+          <section class="drawer-section">
+            <h3 class="section-title">AI vs. AI Arena Matchup</h3>
+            <div class="arena-grid">
+              <div>
+                <label class="field-label" for="arena-white-brain">White Brain</label>
+                <select id="arena-white-brain" class="glass-input">
+                  <option value="engine:2">Built-in D2</option>
+                  <option value="engine:3" selected>Built-in D3</option>
+                  <option value="engine:4">Built-in D4</option>
+                  <option value="ollama">Local Ollama</option>
+                  <option value="lmstudio">Local LM Studio</option>
+                  <option value="gemini">BYOK Gemini</option>
+                  <option value="openai">BYOK OpenAI</option>
+                  <option value="anthropic">BYOK Anthropic</option>
+                </select>
+                <select id="arena-white-persona" class="glass-input mt-xs">
+                  <option value="Positional">Positional</option>
+                  <option value="Aggressive">Aggressive</option>
+                  <option value="Chaotic">Chaotic</option>
+                </select>
+              </div>
+              <div>
+                <label class="field-label" for="arena-black-brain">Black Brain</label>
+                <select id="arena-black-brain" class="glass-input">
+                  <option value="engine:2">Built-in D2</option>
+                  <option value="engine:3" selected>Built-in D3</option>
+                  <option value="engine:4">Built-in D4</option>
+                  <option value="ollama">Local Ollama</option>
+                  <option value="lmstudio">Local LM Studio</option>
+                  <option value="gemini">BYOK Gemini</option>
+                  <option value="openai">BYOK OpenAI</option>
+                  <option value="anthropic">BYOK Anthropic</option>
+                </select>
+                <select id="arena-black-persona" class="glass-input mt-xs">
+                  <option value="Aggressive">Aggressive</option>
+                  <option value="Positional">Positional</option>
+                  <option value="Chaotic">Chaotic</option>
+                </select>
+              </div>
+            </div>
+            <button id="btn-launch-arena" class="full-btn mt-sm">Enter AI Arena</button>
+          </section>
+
+          <!-- 2-Player WebRTC Link Multiplayer -->
+          <section class="drawer-section">
+            <h3 class="section-title">2-Player Link Multiplayer (PeerJS)</h3>
+            <div id="multi-status" class="status-box">Offline — click below to generate an invite link.</div>
+            <div class="input-row mt-xs">
+              <button id="btn-host-room" class="full-btn accent">Challenge Friend</button>
+              <button id="btn-disconnect-room" class="pill-btn hidden">Leave</button>
+            </div>
+            <div id="invite-link-wrap" class="invite-link-wrap hidden">
+              <input id="invite-link-input" class="glass-input mono" type="text" readonly />
+              <button id="btn-copy-link" class="pill-btn">Copy</button>
+            </div>
+          </section>
+
+          <!-- Thermal Control Field -->
+          <section class="drawer-section">
+            <h3 class="section-title">Thermal Control Field</h3>
+            <div class="slider-row">
+              <label class="field-label" for="thermal-intensity">Field Intensity</label>
+              <span id="thermal-intensity-val" class="mono-val">100%</span>
+            </div>
+            <input id="thermal-intensity" type="range" min="0" max="140" value="100" class="glass-range" />
+            <div class="thermal-legend">
+              <span><i class="swatch-dot cryo"></i>White Pressure</span>
+              <span><i class="swatch-dot clash"></i>Contested</span>
+              <span><i class="swatch-dot ember"></i>Black Pressure</span>
+            </div>
+          </section>
+        </div>
+      </aside>
+    </div>
+
+    <!-- Pawn Promotion Modal -->
+    <div id="promo-modal" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-label="Choose Promotion Piece">
+      <div class="promo-card glass-panel">
+        <p class="promo-title">PROMOTE PAWN</p>
+        <div class="promo-grid">
+          <button class="promo-btn" data-promo="q"><span>♕</span><small>Queen</small></button>
+          <button class="promo-btn" data-promo="r"><span>♖</span><small>Rook</small></button>
+          <button class="promo-btn" data-promo="b"><span>♗</span><small>Bishop</small></button>
+          <button class="promo-btn" data-promo="n"><span>♘</span><small>Knight</small></button>
+        </div>
+      </div>
+    </div>
+
+    <!-- Transient Toast Notification -->
+    <div id="toast" class="toast hidden" role="status" aria-live="polite"></div>
+
+    <script type="module" src="/src/main.js"></script>
+  </body>
+</html>
